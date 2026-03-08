@@ -45,9 +45,9 @@ func NewEngine(opts EngineOptions) *Engine {
 // Run executes the full transformation pipeline:
 // 1. Load rules
 // 2. Load user values
-// 3. Optionally load and merge old chart defaults
-// 4. Apply rules
-// 5. Write output
+// 3. Optionally load old chart defaults (kept as a separate fallback tree)
+// 4. Apply rules (operations fall back to defaults for missing keys)
+// 5. Write output (only contains user keys + rule-created keys)
 func (e *Engine) Run() (*report.Report, error) {
 	// 1. Load rules
 	rules, err := LoadRules(e.opts.RulesPath)
@@ -64,20 +64,21 @@ func (e *Engine) Run() (*report.Report, error) {
 	// Keep a pristine clone of user values for conflict detection
 	originalUserValues := yamlpath.Clone(userDoc)
 
-	// 3. Optionally load old chart defaults and merge with user values
+	// 3. Optionally load old chart defaults as a separate fallback tree.
+	// Unlike before, we do NOT merge defaults into userDoc. Defaults are
+	// only consulted when a rule references a key the user hasn't set.
+	var defaultsDoc *yaml.Node
 	if e.opts.OldDefaultsPath != "" {
-		defaultsDoc, err := loadYAMLFile(e.opts.OldDefaultsPath)
+		defaultsDoc, err = loadYAMLFile(e.opts.OldDefaultsPath)
 		if err != nil {
 			return nil, fmt.Errorf("loading old defaults: %w", err)
 		}
-		// Merge: user values take precedence over defaults.
-		// We merge defaults under user values, so that any key the user
-		// hasn't set gets the default value for rule resolution.
-		userDoc = yamlpath.MergeNodes(defaultsDoc, userDoc)
+		// Strip all comments from defaults so only user comments survive in output.
+		yamlpath.StripComments(defaultsDoc)
 	}
 
 	// 4. Apply rules
-	rpt := e.applyRules(userDoc, originalUserValues, rules)
+	rpt := e.applyRules(userDoc, originalUserValues, defaultsDoc, rules)
 
 	// 5. Prune empty mappings left behind by moves/deletes
 	yamlpath.PruneEmptyMappings(userDoc)
@@ -93,7 +94,7 @@ func (e *Engine) Run() (*report.Report, error) {
 }
 
 // applyRules applies each rule in order and collects results into a report.
-func (e *Engine) applyRules(root, originalUserValues *yaml.Node, rf *RulesFile) *report.Report {
+func (e *Engine) applyRules(root, originalUserValues, defaults *yaml.Node, rf *RulesFile) *report.Report {
 	rpt := report.New()
 
 	for _, rule := range rf.Rules {
@@ -104,17 +105,17 @@ func (e *Engine) applyRules(root, originalUserValues *yaml.Node, rf *RulesFile) 
 
 		switch rule.Type {
 		case RuleMove:
-			result = applyMove(root, originalUserValues, &rule)
+			result = applyMove(root, originalUserValues, defaults, &rule)
 		case RuleDelete:
 			result = applyDelete(root, &rule)
 		case RuleRetype:
-			result = applyRetype(root, &rule)
+			result = applyRetype(root, defaults, &rule)
 		case RuleMapValues:
-			result = applyMapValues(root, &rule)
+			result = applyMapValues(root, defaults, &rule)
 		case RuleTemplate:
-			result = applyTemplate(root, originalUserValues, &rule)
+			result = applyTemplate(root, originalUserValues, defaults, &rule)
 		case RuleMergeToList:
-			result = applyMergeToList(root, originalUserValues, &rule)
+			result = applyMergeToList(root, originalUserValues, defaults, &rule)
 		default:
 			rpt.AddError(ruleType, "", desc, fmt.Sprintf("unknown rule type: %s", rule.Type))
 			continue
@@ -176,4 +177,29 @@ func loadYAMLFile(path string) (*yaml.Node, error) {
 		return nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	return &doc, nil
+}
+
+// getWithFallback looks up a path in root first, then falls back to defaults.
+// If the value is found in defaults, it is cloned (without comments) and
+// inserted into root so that subsequent operations (delete, etc.) work on root.
+// Returns the node (from root after possible insertion) and whether it came from defaults.
+func getWithFallback(root, defaults *yaml.Node, path string) (node *yaml.Node, fromDefaults bool) {
+	node = yamlpath.Get(root, path)
+	if node != nil {
+		return node, false
+	}
+	if defaults == nil {
+		return nil, false
+	}
+	defNode := yamlpath.Get(defaults, path)
+	if defNode == nil {
+		return nil, false
+	}
+	// Clone from defaults and insert into root so operations can work on it
+	cloned := yamlpath.Clone(defNode)
+	if _, err := yamlpath.Set(root, path, cloned); err != nil {
+		return nil, false
+	}
+	// Return the node we just set
+	return yamlpath.Get(root, path), true
 }

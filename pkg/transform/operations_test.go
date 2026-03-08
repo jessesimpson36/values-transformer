@@ -31,7 +31,7 @@ image:
 	}
 	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "image.tag"}
 
-	result := applyMove(doc, original, rule)
+	result := applyMove(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -63,7 +63,7 @@ global:
 	}
 	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "image.tag"}
 
-	result := applyMove(doc, original, rule)
+	result := applyMove(doc, original, nil, rule)
 	if !result.Skipped {
 		t.Fatalf("expected skipped due to conflict, got: %+v", result)
 	}
@@ -84,7 +84,7 @@ func TestApplyMove_SourceNotFound(t *testing.T) {
 	}
 	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "missing.path"}
 
-	result := applyMove(doc, original, rule)
+	result := applyMove(doc, original, nil, rule)
 	if !result.NotFound {
 		t.Fatalf("expected not found, got: %+v", result)
 	}
@@ -102,7 +102,7 @@ image:
 	}
 	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "image.tag"}
 
-	result := applyMove(doc, original, rule)
+	result := applyMove(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -161,7 +161,7 @@ server:
 		Path:   "server.port",
 		ToType: "int",
 	}
-	result := applyRetype(doc, rule)
+	result := applyRetype(doc, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -184,7 +184,7 @@ feature:
 		Path:   "feature.enabled",
 		ToType: "bool",
 	}
-	result := applyRetype(doc, rule)
+	result := applyRetype(doc, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -204,7 +204,7 @@ func TestApplyRetype_InvalidConversion(t *testing.T) {
 		Path:   "port",
 		ToType: "int",
 	}
-	result := applyRetype(doc, rule)
+	result := applyRetype(doc, nil, rule)
 	if result.Err == nil {
 		t.Fatal("expected error for invalid conversion")
 	}
@@ -217,7 +217,7 @@ func TestApplyRetype_NotFound(t *testing.T) {
 		Path:   "missing",
 		ToType: "int",
 	}
-	result := applyRetype(doc, rule)
+	result := applyRetype(doc, nil, rule)
 	if !result.NotFound {
 		t.Fatalf("expected not found, got: %+v", result)
 	}
@@ -230,7 +230,7 @@ func TestApplyRetype_StringToFloat(t *testing.T) {
 		Path:   "ratio",
 		ToType: "float",
 	}
-	result := applyRetype(doc, rule)
+	result := applyRetype(doc, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -247,7 +247,7 @@ func TestApplyRetype_IntToString(t *testing.T) {
 		Path:   "port",
 		ToType: "string",
 	}
-	result := applyRetype(doc, rule)
+	result := applyRetype(doc, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -272,7 +272,7 @@ log:
 			"err":  "error",
 		},
 	}
-	result := applyMapValues(doc, rule)
+	result := applyMapValues(doc, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -294,7 +294,7 @@ log:
 			"warn": "warning",
 		},
 	}
-	result := applyMapValues(doc, rule)
+	result := applyMapValues(doc, nil, rule)
 	if !result.Skipped {
 		t.Fatalf("expected skipped for unknown value, got: %+v", result)
 	}
@@ -309,7 +309,7 @@ func TestApplyMapValues_NotFound(t *testing.T) {
 			"old": "new",
 		},
 	}
-	result := applyMapValues(doc, rule)
+	result := applyMapValues(doc, nil, rule)
 	if !result.NotFound {
 		t.Fatalf("expected not found, got: %+v", result)
 	}
@@ -337,7 +337,7 @@ server:
 		},
 	}
 
-	result := applyTemplate(doc, original, rule)
+	result := applyTemplate(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -368,7 +368,7 @@ server:
 		},
 	}
 
-	result := applyTemplate(doc, original, rule)
+	result := applyTemplate(doc, original, nil, rule)
 	if !result.Skipped {
 		t.Fatalf("expected skipped due to conflict, got: %+v", result)
 	}
@@ -390,7 +390,7 @@ func TestApplyTemplate_SourcesNotFound(t *testing.T) {
 		},
 	}
 
-	result := applyTemplate(doc, original, rule)
+	result := applyTemplate(doc, original, nil, rule)
 	if !result.NotFound {
 		t.Fatalf("expected not found, got: %+v", result)
 	}
@@ -422,7 +422,7 @@ identity:
 		},
 	}
 
-	result := applyMergeToList(doc, original, rule)
+	result := applyMergeToList(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -466,7 +466,7 @@ config:
 	}
 	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "config.value"}
 
-	result := applyMergeToList(doc, original, rule)
+	result := applyMergeToList(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -508,7 +508,7 @@ target:
 		},
 	}
 
-	result := applyMergeToList(doc, original, rule)
+	result := applyMergeToList(doc, original, nil, rule)
 	if !result.Skipped {
 		t.Fatalf("expected skipped due to conflict, got: %+v", result)
 	}
@@ -534,7 +534,7 @@ source:
 		},
 	}
 
-	result := applyMergeToList(doc, original, rule)
+	result := applyMergeToList(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}
@@ -569,7 +569,7 @@ func TestApplyMergeToList_AllMissing(t *testing.T) {
 		},
 	}
 
-	result := applyMergeToList(doc, original, rule)
+	result := applyMergeToList(doc, original, nil, rule)
 	if !result.NotFound {
 		t.Fatalf("expected not found, got: %+v", result)
 	}
@@ -596,7 +596,7 @@ items:
 		},
 	}
 
-	result := applyMergeToList(doc, original, rule)
+	result := applyMergeToList(doc, original, nil, rule)
 	if !result.Applied {
 		t.Fatalf("expected applied, got: %+v", result)
 	}

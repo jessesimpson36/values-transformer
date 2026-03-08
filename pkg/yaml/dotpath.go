@@ -119,6 +119,21 @@ func FlattenToMap(root *yaml.Node) map[string]string {
 	return result
 }
 
+// StripComments recursively clears all HeadComment, LineComment, and FootComment
+// fields on a yaml.Node tree. This is used to remove comments from chart default
+// files before merging, so that only user comments survive in the output.
+func StripComments(node *yaml.Node) {
+	if node == nil {
+		return
+	}
+	node.HeadComment = ""
+	node.LineComment = ""
+	node.FootComment = ""
+	for _, child := range node.Content {
+		StripComments(child)
+	}
+}
+
 // PruneEmptyMappings recursively removes mapping nodes that have no children.
 // This cleans up empty parent nodes left behind after moves/deletes.
 // e.g., if all keys under "image:" were moved, the empty "image: {}" is removed.

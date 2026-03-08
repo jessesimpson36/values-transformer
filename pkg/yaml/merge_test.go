@@ -101,3 +101,76 @@ config: simple-string
 		t.Errorf("expected scalar 'simple-string', got kind=%d value=%q", node.Kind, node.Value)
 	}
 }
+
+func TestMergeNodes_OverlayKeyCommentsWin(t *testing.T) {
+	base := mustParse(t, `
+# base head comment on server
+server: # base inline comment
+  host: default-host
+`)
+	overlay := mustParse(t, `
+# user head comment on server
+server: # user inline comment
+  host: custom-host
+`)
+	result := MergeNodes(base, overlay)
+
+	// Find the "server" key node in the merged result
+	resolved := resolve(result)
+	if resolved == nil || resolved.Kind != yaml.MappingNode {
+		t.Fatal("expected mapping node")
+	}
+
+	var serverKeyNode *yaml.Node
+	for i := 0; i < len(resolved.Content)-1; i += 2 {
+		if resolved.Content[i].Value == "server" {
+			serverKeyNode = resolved.Content[i]
+			break
+		}
+	}
+	if serverKeyNode == nil {
+		t.Fatal("server key not found")
+	}
+
+	// The overlay's comments should have won
+	if serverKeyNode.HeadComment != "# user head comment on server" {
+		t.Errorf("expected overlay head comment, got %q", serverKeyNode.HeadComment)
+	}
+	if serverKeyNode.LineComment != "# user inline comment" {
+		t.Errorf("expected overlay line comment, got %q", serverKeyNode.LineComment)
+	}
+
+	// Value should also be from overlay
+	host := Get(result, "server.host")
+	if host == nil || host.Value != "custom-host" {
+		t.Errorf("expected 'custom-host', got %v", host)
+	}
+}
+
+func TestMergeNodes_StrippedBaseNoCommentLeak(t *testing.T) {
+	// Simulate the engine workflow: strip defaults, then merge user on top
+	base := mustParse(t, `
+# default comment
+server:
+  # default host comment
+  host: default-host # default inline
+`)
+	overlay := mustParse(t, `
+server:
+  host: custom-host # user inline
+`)
+
+	// Strip comments from base (as engine would do)
+	StripComments(base)
+
+	result := MergeNodes(base, overlay)
+
+	// The merged result should have no default comments, only user comments
+	host := Get(result, "server.host")
+	if host == nil {
+		t.Fatal("expected server.host")
+	}
+	if host.LineComment != "# user inline" {
+		t.Errorf("expected user inline comment, got %q", host.LineComment)
+	}
+}

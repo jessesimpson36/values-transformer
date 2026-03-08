@@ -13,7 +13,8 @@ import (
 
 // applyMove moves a value from one path to another.
 // If the target already exists in originalUserValues, it skips with a warning.
-func applyMove(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+// Falls back to defaults if the source path is not in root.
+func applyMove(root, originalUserValues, defaults *yaml.Node, r *Rule) ApplyResult {
 	fromPath := r.FromPath()
 	toPath := r.To
 
@@ -25,8 +26,8 @@ func applyMove(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
 		}
 	}
 
-	// Get the source value
-	srcNode := yamlpath.Get(root, fromPath)
+	// Get the source value, falling back to defaults
+	srcNode, _ := getWithFallback(root, defaults, fromPath)
 	if srcNode == nil {
 		return ApplyResult{
 			NotFound: true,
@@ -70,10 +71,11 @@ func applyDelete(root *yaml.Node, r *Rule) ApplyResult {
 }
 
 // applyRetype changes the type of a scalar value.
-func applyRetype(root *yaml.Node, r *Rule) ApplyResult {
+// Falls back to defaults if the path is not in root.
+func applyRetype(root, defaults *yaml.Node, r *Rule) ApplyResult {
 	path := r.Path
 
-	node := yamlpath.Get(root, path)
+	node, _ := getWithFallback(root, defaults, path)
 	if node == nil {
 		return ApplyResult{
 			NotFound: true,
@@ -143,13 +145,14 @@ func applyRetype(root *yaml.Node, r *Rule) ApplyResult {
 }
 
 // applyMapValues maps discrete old values to new values.
-func applyMapValues(root *yaml.Node, r *Rule) ApplyResult {
+// Falls back to defaults if the path is not in root.
+func applyMapValues(root, defaults *yaml.Node, r *Rule) ApplyResult {
 	path := r.Path
 	if path == "" {
 		path = r.FromPath()
 	}
 
-	node := yamlpath.Get(root, path)
+	node, _ := getWithFallback(root, defaults, path)
 	if node == nil {
 		return ApplyResult{
 			NotFound: true,
@@ -181,7 +184,8 @@ func applyMapValues(root *yaml.Node, r *Rule) ApplyResult {
 }
 
 // applyTemplate computes a new value using a Go template.
-func applyTemplate(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+// Falls back to defaults for source paths not in root.
+func applyTemplate(root, originalUserValues, defaults *yaml.Node, r *Rule) ApplyResult {
 	toPath := r.To
 
 	// Check if target already exists in user's original values
@@ -192,13 +196,13 @@ func applyTemplate(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
 		}
 	}
 
-	// Check that at least one source path exists
+	// Resolve source paths, falling back to defaults as needed
 	fromPaths := r.FromPaths()
 	anyFound := false
 	for _, p := range fromPaths {
-		if yamlpath.Exists(root, p) {
+		node, _ := getWithFallback(root, defaults, p)
+		if node != nil {
 			anyFound = true
-			break
 		}
 	}
 	if !anyFound {
@@ -270,7 +274,8 @@ func applyTemplate(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
 // applyMergeToList collects scalar values from multiple source paths and
 // combines them into a YAML sequence (list) at the target path.
 // Missing source paths are silently skipped. Source paths are deleted after merging.
-func applyMergeToList(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+// Falls back to defaults for source paths not in root.
+func applyMergeToList(root, originalUserValues, defaults *yaml.Node, r *Rule) ApplyResult {
 	toPath := r.To
 
 	// Conflict check
@@ -281,12 +286,12 @@ func applyMergeToList(root, originalUserValues *yaml.Node, r *Rule) ApplyResult 
 		}
 	}
 
-	// Collect scalar values from each source path
+	// Collect scalar values from each source path, falling back to defaults
 	fromPaths := r.FromPaths()
 	var items []*yaml.Node
 	var collected []string
 	for _, p := range fromPaths {
-		node := yamlpath.Get(root, p)
+		node, _ := getWithFallback(root, defaults, p)
 		if node == nil {
 			continue
 		}

@@ -41,6 +41,10 @@ func mergeMapping(base, overlay *yaml.Node) {
 
 			if bKey.Value == oKey.Value {
 				found = true
+				// Overlay key comments win (preserves user comments over defaults)
+				bKey.HeadComment = oKey.HeadComment
+				bKey.LineComment = oKey.LineComment
+				bKey.FootComment = oKey.FootComment
 				if bVal.Kind == yaml.MappingNode && oVal.Kind == yaml.MappingNode {
 					// Recursively merge mappings
 					mergeMapping(bVal, oVal)

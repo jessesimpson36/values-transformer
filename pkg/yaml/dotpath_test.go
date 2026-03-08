@@ -1,6 +1,7 @@
 package yamlpath
 
 import (
+	"fmt"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -330,6 +331,53 @@ func TestDelete_EmptyPath(t *testing.T) {
 	if removed != nil {
 		t.Error("expected nil for empty path delete")
 	}
+}
+
+func TestStripComments(t *testing.T) {
+	doc := mustParse(t, `
+# file header comment
+server:
+  # head comment on host
+  host: localhost # inline comment
+  port: "8080"
+# foot comment on server
+name: myapp # name comment
+`)
+
+	StripComments(doc)
+
+	// Walk the entire tree and verify no comments remain
+	var walk func(n *yaml.Node, path string)
+	walk = func(n *yaml.Node, path string) {
+		if n.HeadComment != "" {
+			t.Errorf("HeadComment not stripped at %s: %q", path, n.HeadComment)
+		}
+		if n.LineComment != "" {
+			t.Errorf("LineComment not stripped at %s: %q", path, n.LineComment)
+		}
+		if n.FootComment != "" {
+			t.Errorf("FootComment not stripped at %s: %q", path, n.FootComment)
+		}
+		for i, child := range n.Content {
+			walk(child, fmt.Sprintf("%s[%d]", path, i))
+		}
+	}
+	walk(doc, "root")
+
+	// Values should be untouched
+	host := Get(doc, "server.host")
+	if host == nil || host.Value != "localhost" {
+		t.Errorf("expected 'localhost', got %v", host)
+	}
+	name := Get(doc, "name")
+	if name == nil || name.Value != "myapp" {
+		t.Errorf("expected 'myapp', got %v", name)
+	}
+}
+
+func TestStripComments_Nil(t *testing.T) {
+	// Should not panic on nil
+	StripComments(nil)
 }
 
 func TestPruneEmptyMappings(t *testing.T) {
