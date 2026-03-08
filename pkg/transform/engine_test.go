@@ -145,6 +145,8 @@ func TestEngine_WithDefaults(t *testing.T) {
 	// User values -- only set a few keys
 	inputPath := writeTestFile(t, dir, "values.yaml", `
 name: my-release
+image:
+  tag: "1.0.0"
 `)
 
 	// Old chart defaults
@@ -196,10 +198,10 @@ rules:
 		t.Fatalf("parsing output: %v", err)
 	}
 
-	// image.tag from defaults should be at global.image.tag (rule fell back to defaults)
+	// image.tag from user values should be at global.image.tag
 	globalTag := yamlpath.Get(&outputDoc, "global.image.tag")
 	if globalTag == nil || globalTag.Value != "1.0.0" {
-		t.Errorf("expected global.image.tag='1.0.0' (from defaults), got %v", globalTag)
+		t.Errorf("expected global.image.tag='1.0.0' (from user values), got %v", globalTag)
 	}
 
 	// User's name should be preserved
@@ -494,6 +496,8 @@ name: my-release # user picked name
 server:
   # user's host override
   host: myhost.example.com # production host
+image:
+  tag: "1.0.0" # user pinned version
 `)
 
 	// Old chart defaults with default comments that should NOT appear in output
@@ -509,7 +513,7 @@ image:
   tag: "1.0.0" # default tag inline -- should not appear
 `)
 
-	// Rules: move image.tag (from defaults only)
+	// Rules: move image.tag (user has it, defaults also have it with comments)
 	rulesPath := writeTestFile(t, dir, "rules.yaml", `
 version: 1
 rules:
@@ -564,6 +568,7 @@ rules:
 		"user picked name",
 		"user's host override",
 		"production host",
+		"user pinned version",
 	}
 	for _, uc := range userComments {
 		if !strings.Contains(output, uc) {
@@ -592,5 +597,97 @@ rules:
 	// server.port from defaults should NOT be present (no rule references it)
 	if yamlpath.Exists(&outputDoc, "server.port") {
 		t.Error("server.port from defaults should NOT appear in output (no rule references it)")
+	}
+}
+
+func TestEngine_MoveSkipsDefaultsOnly(t *testing.T) {
+	dir := t.TempDir()
+
+	// User values -- no postgresql key at all
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+server:
+  host: myhost.example.com
+`)
+
+	// Old chart defaults -- has a full postgresql section
+	oldDefaultsPath := writeTestFile(t, dir, "old-defaults.yaml", `
+name: my-chart
+server:
+  host: localhost
+postgresql:
+  enabled: true
+  auth:
+    username: camunda
+    database: camunda
+  primary:
+    resources:
+      limits:
+        cpu: "2"
+        memory: 2Gi
+`)
+
+	// Rule: move postgresql -> webModelerPostgresql
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: move
+    from: postgresql
+    to: webModelerPostgresql
+    description: "postgresql renamed to webModelerPostgresql"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:       rulesPath,
+		InputPath:       inputPath,
+		OutputPath:      outputPath,
+		OldDefaultsPath: oldDefaultsPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	// Read output
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// webModelerPostgresql should NOT exist -- the user never set postgresql,
+	// so the defaults-only value should not be moved into their output
+	if yamlpath.Exists(&outputDoc, "webModelerPostgresql") {
+		t.Errorf("webModelerPostgresql should NOT appear in output (source was only in defaults)\nFull output:\n%s", string(outputData))
+	}
+
+	// postgresql should also not exist
+	if yamlpath.Exists(&outputDoc, "postgresql") {
+		t.Error("postgresql should not appear in output")
+	}
+
+	// User's original values should be intact
+	name := yamlpath.Get(&outputDoc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+	host := yamlpath.Get(&outputDoc, "server.host")
+	if host == nil || host.Value != "myhost.example.com" {
+		t.Errorf("expected server.host='myhost.example.com', got %v", host)
+	}
+
+	// The report should show the move was skipped
+	if rpt.CountByKind("skip") != 1 {
+		t.Errorf("expected 1 skip in report, got %d", rpt.CountByKind("skip"))
 	}
 }

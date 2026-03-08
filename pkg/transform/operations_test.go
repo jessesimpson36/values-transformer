@@ -116,6 +116,57 @@ image:
 	}
 }
 
+func TestApplyMove_SkipsDefaultsOnly(t *testing.T) {
+	// User doc has no "postgresql" key
+	doc := mustParseDoc(t, `
+name: my-release
+`)
+	original := yamlpath.Clone(doc)
+
+	// Defaults has a full postgresql mapping
+	defaults := mustParseDoc(t, `
+postgresql:
+  enabled: true
+  auth:
+    username: camunda
+    database: camunda
+  primary:
+    resources:
+      limits:
+        cpu: "2"
+        memory: 2Gi
+`)
+
+	rule := &Rule{
+		Type: RuleMove,
+		To:   "webModelerPostgresql",
+	}
+	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "postgresql"}
+
+	result := applyMove(doc, original, defaults, rule)
+
+	// Should be skipped (not found in user values, only in defaults)
+	if !result.NotFound {
+		t.Fatalf("expected not found for defaults-only source, got: %+v", result)
+	}
+
+	// Target should NOT exist in output
+	if yamlpath.Exists(doc, "webModelerPostgresql") {
+		t.Error("webModelerPostgresql should not exist (source was only in defaults)")
+	}
+
+	// Source should also not linger in the user doc
+	if yamlpath.Exists(doc, "postgresql") {
+		t.Error("postgresql should not have been inserted from defaults")
+	}
+
+	// User's original values should be untouched
+	name := yamlpath.Get(doc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+}
+
 // --- Delete tests ---
 
 func TestApplyDelete_Basic(t *testing.T) {

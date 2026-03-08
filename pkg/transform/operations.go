@@ -27,11 +27,22 @@ func applyMove(root, originalUserValues, defaults *yaml.Node, r *Rule) ApplyResu
 	}
 
 	// Get the source value, falling back to defaults
-	srcNode, _ := getWithFallback(root, defaults, fromPath)
+	srcNode, fromDefaults := getWithFallback(root, defaults, fromPath)
 	if srcNode == nil {
 		return ApplyResult{
 			NotFound: true,
 			Detail:   fmt.Sprintf("source path %q not found", fromPath),
+		}
+	}
+
+	// If the value only exists in defaults (user never set it), skip the move —
+	// there's nothing user-specific to migrate.
+	if fromDefaults {
+		// Clean up: remove the default value that getWithFallback inserted into root
+		yamlpath.Delete(root, fromPath)
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("source path %q only found in defaults, skipping", fromPath),
 		}
 	}
 
