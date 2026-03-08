@@ -385,3 +385,95 @@ rules: []
 		t.Errorf("expected stdout to contain 'name: myapp', got: %s", output)
 	}
 }
+
+func TestEngine_MergeToListWithDefaults(t *testing.T) {
+	dir := t.TempDir()
+
+	// User values -- doesn't set the audience keys at all
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+`)
+
+	// Old chart defaults -- provides the audience values
+	oldDefaultsPath := writeTestFile(t, dir, "old-defaults.yaml", `
+name: my-chart
+identity:
+  auth:
+    operate:
+      audience: operate
+    tasklist:
+      audience: tasklist
+`)
+
+	// Rules: merge individual audiences into a list
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: merge-to-list
+    from:
+      - identity.auth.operate.audience
+      - identity.auth.tasklist.audience
+    to: orchestration.security.authentication.oidc.backwardsCompatibleAudiences
+    description: "Combine individual audiences into a single list"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:       rulesPath,
+		InputPath:       inputPath,
+		OutputPath:      outputPath,
+		OldDefaultsPath: oldDefaultsPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	// Read and verify output
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// Verify: target is a sequence with 2 items
+	listNode := yamlpath.Get(&outputDoc, "orchestration.security.authentication.oidc.backwardsCompatibleAudiences")
+	if listNode == nil {
+		t.Fatal("expected list at target path")
+	}
+	if listNode.Kind != yaml.SequenceNode {
+		t.Fatalf("expected sequence node, got kind=%d", listNode.Kind)
+	}
+	if len(listNode.Content) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(listNode.Content))
+	}
+	if listNode.Content[0].Value != "operate" {
+		t.Errorf("expected first item 'operate', got %q", listNode.Content[0].Value)
+	}
+	if listNode.Content[1].Value != "tasklist" {
+		t.Errorf("expected second item 'tasklist', got %q", listNode.Content[1].Value)
+	}
+
+	// Verify: source paths are gone (pruned since all children removed)
+	if yamlpath.Exists(&outputDoc, "identity.auth.operate.audience") {
+		t.Error("source path should be deleted")
+	}
+	if yamlpath.Exists(&outputDoc, "identity.auth.tasklist.audience") {
+		t.Error("source path should be deleted")
+	}
+
+	// Verify: user's name is preserved
+	name := yamlpath.Get(&outputDoc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+}

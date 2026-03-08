@@ -398,6 +398,280 @@ func TestApplyTemplate_SourcesNotFound(t *testing.T) {
 
 // --- Rules parsing tests ---
 
+// --- MergeToList tests ---
+
+func TestApplyMergeToList_Basic(t *testing.T) {
+	doc := mustParseDoc(t, `
+identity:
+  auth:
+    operate:
+      audience: operate
+    tasklist:
+      audience: tasklist
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleMergeToList,
+		To:   "orchestration.security.authentication.oidc.backwardsCompatibleAudiences",
+	}
+	rule.From = yaml.Node{
+		Kind: yaml.SequenceNode,
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "identity.auth.operate.audience"},
+			{Kind: yaml.ScalarNode, Value: "identity.auth.tasklist.audience"},
+		},
+	}
+
+	result := applyMergeToList(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	// Verify the target is a sequence node with 2 items
+	node := yamlpath.Get(doc, "orchestration.security.authentication.oidc.backwardsCompatibleAudiences")
+	if node == nil {
+		t.Fatal("expected node at target path")
+	}
+	if node.Kind != yaml.SequenceNode {
+		t.Fatalf("expected sequence node, got kind=%d", node.Kind)
+	}
+	if len(node.Content) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(node.Content))
+	}
+	if node.Content[0].Value != "operate" {
+		t.Errorf("expected first item 'operate', got %q", node.Content[0].Value)
+	}
+	if node.Content[1].Value != "tasklist" {
+		t.Errorf("expected second item 'tasklist', got %q", node.Content[1].Value)
+	}
+
+	// Verify source paths were deleted
+	if yamlpath.Exists(doc, "identity.auth.operate.audience") {
+		t.Error("source path identity.auth.operate.audience should be deleted")
+	}
+	if yamlpath.Exists(doc, "identity.auth.tasklist.audience") {
+		t.Error("source path identity.auth.tasklist.audience should be deleted")
+	}
+}
+
+func TestApplyMergeToList_SingleSource(t *testing.T) {
+	doc := mustParseDoc(t, `
+config:
+  value: single-item
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleMergeToList,
+		To:   "config.list",
+	}
+	rule.From = yaml.Node{Kind: yaml.ScalarNode, Value: "config.value"}
+
+	result := applyMergeToList(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "config.list")
+	if node == nil {
+		t.Fatal("expected node at target path")
+	}
+	if node.Kind != yaml.SequenceNode {
+		t.Fatalf("expected sequence node, got kind=%d", node.Kind)
+	}
+	if len(node.Content) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(node.Content))
+	}
+	if node.Content[0].Value != "single-item" {
+		t.Errorf("expected 'single-item', got %q", node.Content[0].Value)
+	}
+}
+
+func TestApplyMergeToList_TargetExists(t *testing.T) {
+	doc := mustParseDoc(t, `
+source:
+  a: val-a
+  b: val-b
+target:
+  list:
+    - existing
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleMergeToList,
+		To:   "target.list",
+	}
+	rule.From = yaml.Node{
+		Kind: yaml.SequenceNode,
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "source.a"},
+			{Kind: yaml.ScalarNode, Value: "source.b"},
+		},
+	}
+
+	result := applyMergeToList(doc, original, rule)
+	if !result.Skipped {
+		t.Fatalf("expected skipped due to conflict, got: %+v", result)
+	}
+}
+
+func TestApplyMergeToList_PartialMissing(t *testing.T) {
+	doc := mustParseDoc(t, `
+source:
+  a: val-a
+  c: val-c
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleMergeToList,
+		To:   "result.list",
+	}
+	rule.From = yaml.Node{
+		Kind: yaml.SequenceNode,
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "source.a"},
+			{Kind: yaml.ScalarNode, Value: "source.b"}, // missing
+			{Kind: yaml.ScalarNode, Value: "source.c"},
+		},
+	}
+
+	result := applyMergeToList(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "result.list")
+	if node == nil {
+		t.Fatal("expected node at target path")
+	}
+	if len(node.Content) != 2 {
+		t.Fatalf("expected 2 items (skipping missing), got %d", len(node.Content))
+	}
+	if node.Content[0].Value != "val-a" {
+		t.Errorf("expected 'val-a', got %q", node.Content[0].Value)
+	}
+	if node.Content[1].Value != "val-c" {
+		t.Errorf("expected 'val-c', got %q", node.Content[1].Value)
+	}
+}
+
+func TestApplyMergeToList_AllMissing(t *testing.T) {
+	doc := mustParseDoc(t, `name: myapp`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleMergeToList,
+		To:   "result.list",
+	}
+	rule.From = yaml.Node{
+		Kind: yaml.SequenceNode,
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "missing.a"},
+			{Kind: yaml.ScalarNode, Value: "missing.b"},
+		},
+	}
+
+	result := applyMergeToList(doc, original, rule)
+	if !result.NotFound {
+		t.Fatalf("expected not found, got: %+v", result)
+	}
+}
+
+func TestApplyMergeToList_SourcesDeleted(t *testing.T) {
+	doc := mustParseDoc(t, `
+items:
+  first: alpha
+  second: beta
+  third: gamma
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleMergeToList,
+		To:   "combined",
+	}
+	rule.From = yaml.Node{
+		Kind: yaml.SequenceNode,
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "items.first"},
+			{Kind: yaml.ScalarNode, Value: "items.second"},
+			{Kind: yaml.ScalarNode, Value: "items.third"},
+		},
+	}
+
+	result := applyMergeToList(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	// All source paths should be gone
+	for _, p := range []string{"items.first", "items.second", "items.third"} {
+		if yamlpath.Exists(doc, p) {
+			t.Errorf("source path %q should have been deleted", p)
+		}
+	}
+
+	// Target should have 3 items
+	node := yamlpath.Get(doc, "combined")
+	if node == nil || len(node.Content) != 3 {
+		t.Fatalf("expected 3-element list at 'combined'")
+	}
+}
+
+// --- Rules parsing tests ---
+
+func TestParseRules_MergeToList_Valid(t *testing.T) {
+	data := []byte(`
+version: 1
+rules:
+  - type: merge-to-list
+    from:
+      - source.a
+      - source.b
+    to: target.list
+    description: "merge into list"
+`)
+	rf, err := ParseRules(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rf.Rules) != 1 {
+		t.Errorf("expected 1 rule, got %d", len(rf.Rules))
+	}
+	if rf.Rules[0].Type != RuleMergeToList {
+		t.Errorf("expected merge-to-list, got %s", rf.Rules[0].Type)
+	}
+}
+
+func TestParseRules_MergeToList_MissingFields(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+	}{
+		{
+			name: "merge-to-list missing from",
+			data: `version: 1
+rules:
+  - type: merge-to-list
+    to: target.list`,
+		},
+		{
+			name: "merge-to-list missing to",
+			data: `version: 1
+rules:
+  - type: merge-to-list
+    from:
+      - source.a`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseRules([]byte(tc.data))
+			if err == nil {
+				t.Error("expected validation error")
+			}
+		})
+	}
+}
+
 func TestParseRules_Valid(t *testing.T) {
 	data := []byte(`
 version: 1

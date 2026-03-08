@@ -267,6 +267,66 @@ func applyTemplate(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
 	}
 }
 
+// applyMergeToList collects scalar values from multiple source paths and
+// combines them into a YAML sequence (list) at the target path.
+// Missing source paths are silently skipped. Source paths are deleted after merging.
+func applyMergeToList(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+	toPath := r.To
+
+	// Conflict check
+	if yamlpath.Exists(originalUserValues, toPath) {
+		return ApplyResult{
+			Skipped: true,
+			Detail:  fmt.Sprintf("target %q already exists in user values, skipping", toPath),
+		}
+	}
+
+	// Collect scalar values from each source path
+	fromPaths := r.FromPaths()
+	var items []*yaml.Node
+	var collected []string
+	for _, p := range fromPaths {
+		node := yamlpath.Get(root, p)
+		if node == nil {
+			continue
+		}
+		if node.Kind == yaml.ScalarNode {
+			items = append(items, yamlpath.Clone(node))
+			collected = append(collected, node.Value)
+		}
+	}
+
+	if len(items) == 0 {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("none of the source paths %v found", fromPaths),
+		}
+	}
+
+	// Build sequence node
+	seqNode := &yaml.Node{
+		Kind:    yaml.SequenceNode,
+		Tag:     "!!seq",
+		Content: items,
+	}
+
+	if _, err := yamlpath.Set(root, toPath, seqNode); err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("setting %q: %w", toPath, err),
+		}
+	}
+
+	// Delete source paths
+	for _, p := range fromPaths {
+		yamlpath.Delete(root, p)
+	}
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("merged %v -> %s = %v", fromPaths, toPath, collected),
+	}
+}
+
 // ApplyResult describes the outcome of applying a single rule.
 type ApplyResult struct {
 	Applied  bool

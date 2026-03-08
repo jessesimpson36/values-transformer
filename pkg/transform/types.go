@@ -8,11 +8,12 @@ import (
 type RuleType string
 
 const (
-	RuleMove      RuleType = "move"
-	RuleDelete    RuleType = "delete"
-	RuleRetype    RuleType = "retype"
-	RuleMapValues RuleType = "map-values"
-	RuleTemplate  RuleType = "template"
+	RuleMove        RuleType = "move"
+	RuleDelete      RuleType = "delete"
+	RuleRetype      RuleType = "retype"
+	RuleMapValues   RuleType = "map-values"
+	RuleTemplate    RuleType = "template"
+	RuleMergeToList RuleType = "merge-to-list"
 )
 
 // Rule represents a single transformation rule.
