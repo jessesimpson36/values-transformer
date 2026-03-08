@@ -1,0 +1,16 @@
+global:
+  identity:
+    auth:
+      connectors:
+        secret:
+          existingSecret: camunda-secrets
+          existingSecretKey: identity-connectors-client-token
+zeebe:
+  clusterSize: 3
+  partitionCount: 3
+  replicationFactor: 3
+
+connectors:
+  env:
+    - name: OPERATE_CLIENT_SCOPE
+      value: "some-scope"

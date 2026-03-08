@@ -1,0 +1,66 @@
+
+=== Transformation Report ===
+Changes: 20 | Warnings: 1 | Skipped: 35 | Errors: 0
+
+Changes:
+  [move] zeebe - zeebe -> orchestration
+  [retype] orchestration.clusterSize - orchestration.clusterSize: "3" retyped to string
+  [retype] orchestration.partitionCount - orchestration.partitionCount: "3" retyped to string
+  [retype] orchestration.replicationFactor - orchestration.replicationFactor: "3" retyped to string
+  [move] global.identity.auth.connectors - global.identity.auth.connectors -> connectors.security.authentication.oidc
+  [merge-to-list] global.identity.auth.operate.audience - merged [global.identity.auth.operate.audience global.identity.auth.tasklist.audience] -> orchestration.security.authentication.oidc.backwardsCompatibleAudiences = [operate-api tasklist-api]
+  [delete] global.identity.auth.operate - deleted global.identity.auth.operate
+  [delete] global.identity.auth.tasklist - deleted global.identity.auth.tasklist
+  [delete] operate - deleted operate
+  [delete] tasklist - deleted tasklist
+  [delete] zeebeGateway - deleted zeebeGateway
+  [set-default] console.enabled - console was enabled by default in v8.7, disabled in v8.8 (console.enabled set to true)
+  [set-default] identity.enabled - identity was enabled by default in v8.7, disabled in v8.8 (identity.enabled set to true)
+  [set-default] identityPostgresql.enabled - identityPostgresql was enabled by default in v8.7, disabled in v8.8 (identityPostgresql.enabled set to true)
+  [set-default] identityKeycloak.enabled - identityKeycloak was enabled by default in v8.7, disabled in v8.8 (identityKeycloak.enabled set to true)
+  [set-default] optimize.enabled - optimize was enabled by default in v8.7, disabled in v8.8 (optimize.enabled set to true)
+  [set-default] webModeler.enabled - webModeler was enabled by default in v8.7, disabled in v8.8 (webModeler.enabled set to true)
+  [set-default] webModelerPostgresql.enabled - webModelerPostgresql was enabled by default in v8.7, disabled in v8.8 (webModelerPostgresql.enabled set to true)
+  [set-default] orchestration.migration.data.enabled - migrator script should be enabled (orchestration.migration.data.enabled set to true)
+  [set-default] orchestration.migration.identity.enabled - migrator script should be enabled (orchestration.migration.identity.enabled set to true)
+
+Warnings:
+  [notify] connectors.env - Please check for env vars named OPERATE_CLIENT_SCOPE in connectors.env and move that to connectors.security.authentication.oidc.tokenScope
+
+Skipped:
+  [move] postgresql - source path "postgresql" only found in defaults, skipping
+  [move] global.identity.auth.zeebe - source path "global.identity.auth.zeebe" only found in defaults, skipping
+  [move] zeebeGateway.ingress.grpc - source path "zeebeGateway.ingress.grpc" only found in defaults, skipping
+  [move] zeebeGateway.service.grpcPort - source path "zeebeGateway.service.grpcPort" only found in defaults, skipping
+  [move] zeebeGateway.ingress.grpcPort - source path "zeebeGateway.ingress.grpcPort" not found
+  [move] zeebeGateway.service.restPort - source path "zeebeGateway.service.restPort" only found in defaults, skipping
+  [move] zeebeGateway.service.internalPort - source path "zeebeGateway.service.internalPort" only found in defaults, skipping
+  [move] operate.enabled - source path "operate.enabled" only found in defaults, skipping
+  [move] tasklist.enabled - source path "tasklist.enabled" only found in defaults, skipping
+  [delete] operate.contextPath - path "operate.contextPath" not found, nothing to delete
+  [delete] tasklist.contextPath - path "tasklist.contextPath" not found, nothing to delete
+  [delete] tasklist.identity.userAccessRestrictions.enabled - path "tasklist.identity.userAccessRestrictions.enabled" not found, nothing to delete
+  [notify] operate.configuration - path "operate.configuration" not set by user, notification skipped
+  [notify] tasklist.configuration - path "tasklist.configuration" not set by user, notification skipped
+  [notify] zeebeGateway.configuration - path "zeebeGateway.configuration" not set by user, notification skipped
+  [notify] operate.envFrom - path "operate.envFrom" not set by user, notification skipped
+  [notify] tasklist.envFrom - path "tasklist.envFrom" not set by user, notification skipped
+  [notify] zeebeGateway.envFrom - path "zeebeGateway.envFrom" not set by user, notification skipped
+  [notify] operate.extraConfiguration - path "operate.extraConfiguration" not set by user, notification skipped
+  [notify] tasklist.extraConfiguration - path "tasklist.extraConfiguration" not set by user, notification skipped
+  [notify] zeebeGateway.extraConfiguration - path "zeebeGateway.extraConfiguration" not set by user, notification skipped
+  [notify] operate.initContainers - path "operate.initContainers" not set by user, notification skipped
+  [notify] tasklist.initContainers - path "tasklist.initContainers" not set by user, notification skipped
+  [notify] zeebeGateway.initContainers - path "zeebeGateway.initContainers" not set by user, notification skipped
+  [notify] operate.retention - path "operate.retention" not set by user, notification skipped
+  [notify] tasklist.retention - path "tasklist.retention" not set by user, notification skipped
+  [notify] operate.sidecars - path "operate.sidecars" not set by user, notification skipped
+  [notify] tasklist.sidecars - path "tasklist.sidecars" not set by user, notification skipped
+  [notify] zeebeGateway.sidecars - path "zeebeGateway.sidecars" not set by user, notification skipped
+  [notify] operate.extraVolumes - path "operate.extraVolumes" not set by user, notification skipped
+  [notify] tasklist.extraVolumes - path "tasklist.extraVolumes" not set by user, notification skipped
+  [notify] zeebeGateway.extraVolumes - path "zeebeGateway.extraVolumes" not set by user, notification skipped
+  [notify] operate.extraVolumeMounts - path "operate.extraVolumeMounts" not set by user, notification skipped
+  [notify] tasklist.extraVolumeMounts - path "tasklist.extraVolumeMounts" not set by user, notification skipped
+  [notify] zeebeGateway.extraVolumeMounts - path "zeebeGateway.extraVolumeMounts" not set by user, notification skipped
+

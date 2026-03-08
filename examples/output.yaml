@@ -1,0 +1,39 @@
+connectors:
+  env:
+    - name: OPERATE_CLIENT_SCOPE
+      value: "some-scope"
+  security:
+    authentication:
+      oidc:
+        secret:
+          existingSecret: camunda-secrets
+          existingSecretKey: identity-connectors-client-token
+orchestration:
+  clusterSize: "3"
+  partitionCount: "3"
+  replicationFactor: "3"
+  security:
+    authentication:
+      oidc:
+        backwardsCompatibleAudiences:
+          - operate-api
+          - tasklist-api
+  migration:
+    data:
+      enabled: true
+    identity:
+      enabled: true
+console:
+  enabled: true
+identity:
+  enabled: true
+identityPostgresql:
+  enabled: true
+identityKeycloak:
+  enabled: true
+optimize:
+  enabled: true
+webModeler:
+  enabled: true
+webModelerPostgresql:
+  enabled: true
