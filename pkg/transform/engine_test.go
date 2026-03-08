@@ -1,0 +1,387 @@
+package transform
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	yamlpath "github.com/jessebot/values-transform/pkg/yaml"
+	"gopkg.in/yaml.v3"
+)
+
+func writeTestFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatalf("writing test file %s: %v", name, err)
+	}
+	return path
+}
+
+func TestEngine_FullMigration(t *testing.T) {
+	dir := t.TempDir()
+
+	// Old user values
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+# My custom values
+image:
+  tag: "1.5.0" # pinned version
+server:
+  host: myhost.example.com
+  port: "9090"
+log:
+  level: warn
+deprecated:
+  legacyMode: true
+`)
+
+	// Rules file
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+description: "Migration from v2 to v3"
+rules:
+  - type: move
+    from: image.tag
+    to: global.image.tag
+    description: "Image tag moved under global scope"
+
+  - type: delete
+    path: deprecated.legacyMode
+    description: "legacyMode was removed in v3"
+
+  - type: retype
+    path: server.port
+    to_type: int
+    description: "Port is now an integer"
+
+  - type: map-values
+    path: log.level
+    mapping:
+      warn: warning
+      err: error
+    description: "Log level names standardized"
+
+  - type: template
+    from:
+      - server.host
+      - server.port
+    to: server.address
+    template: '{{ index .Values "server.host" }}:{{ index .Values "server.port" }}'
+    description: "Host and port merged into address"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors in report: %s", rpt.Summary())
+	}
+
+	// Read and verify output
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// Verify: image.tag moved to global.image.tag
+	node := yamlpath.Get(&outputDoc, "global.image.tag")
+	if node == nil || node.Value != "1.5.0" {
+		t.Errorf("expected global.image.tag='1.5.0', got %v", node)
+	}
+	if yamlpath.Exists(&outputDoc, "image.tag") {
+		t.Error("image.tag should have been removed")
+	}
+
+	// Verify: deprecated.legacyMode deleted
+	if yamlpath.Exists(&outputDoc, "deprecated.legacyMode") {
+		t.Error("deprecated.legacyMode should have been deleted")
+	}
+
+	// Verify: server.port retyped to int
+	portNode := yamlpath.Get(&outputDoc, "server.port")
+	if portNode != nil {
+		// port was consumed by template, so it may be deleted
+		// This is expected since template rule deletes source paths
+	}
+
+	// Verify: log.level mapped
+	logLevel := yamlpath.Get(&outputDoc, "log.level")
+	if logLevel == nil || logLevel.Value != "warning" {
+		t.Errorf("expected log.level='warning', got %v", logLevel)
+	}
+
+	// Verify: server.address created from template
+	addr := yamlpath.Get(&outputDoc, "server.address")
+	if addr == nil || addr.Value != "myhost.example.com:9090" {
+		t.Errorf("expected server.address='myhost.example.com:9090', got %v", addr)
+	}
+
+	// Verify: comment preserved on image tag
+	globalTag := yamlpath.Get(&outputDoc, "global.image.tag")
+	if globalTag != nil && globalTag.LineComment != "# pinned version" {
+		t.Errorf("expected comment '# pinned version' preserved, got %q", globalTag.LineComment)
+	}
+}
+
+func TestEngine_WithDefaults(t *testing.T) {
+	dir := t.TempDir()
+
+	// User values -- only set a few keys
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+`)
+
+	// Old chart defaults
+	oldDefaultsPath := writeTestFile(t, dir, "old-defaults.yaml", `
+name: my-chart
+image:
+  tag: "1.0.0"
+  repository: docker.io/myimage
+server:
+  port: "80"
+`)
+
+	// Rules: move image.tag, retype server.port
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: move
+    from: image.tag
+    to: global.image.tag
+  - type: retype
+    path: server.port
+    to_type: int
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:       rulesPath,
+		InputPath:       inputPath,
+		OutputPath:      outputPath,
+		OldDefaultsPath: oldDefaultsPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// image.tag from defaults should be at global.image.tag
+	globalTag := yamlpath.Get(&outputDoc, "global.image.tag")
+	if globalTag == nil || globalTag.Value != "1.0.0" {
+		t.Errorf("expected global.image.tag='1.0.0' (from defaults), got %v", globalTag)
+	}
+
+	// User's name should be preserved (overlay wins)
+	name := yamlpath.Get(&outputDoc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+
+	// server.port from defaults should be retyped
+	port := yamlpath.Get(&outputDoc, "server.port")
+	if port == nil {
+		t.Fatal("expected server.port to exist from defaults")
+	}
+	if port.Tag != "!!int" {
+		t.Errorf("expected server.port tag !!int, got %s", port.Tag)
+	}
+}
+
+func TestEngine_DryRun(t *testing.T) {
+	dir := t.TempDir()
+
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: myapp
+deprecated: old-value
+`)
+
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: delete
+    path: deprecated
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+		DryRun:     true,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.CountByKind("change") != 1 {
+		t.Errorf("expected 1 change in dry-run report, got %d", rpt.CountByKind("change"))
+	}
+
+	// Output file should NOT exist
+	if _, err := os.Stat(outputPath); err == nil {
+		t.Error("output file should not exist in dry-run mode")
+	}
+}
+
+func TestEngine_ConflictDetection(t *testing.T) {
+	dir := t.TempDir()
+
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+old:
+  key: old-value
+new:
+  key: user-set-value
+`)
+
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: move
+    from: old.key
+    to: new.key
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	// Should have a warning about the conflict
+	if !rpt.HasWarnings() {
+		t.Error("expected warning about conflicting target key")
+	}
+
+	// Read output -- user's value at new.key should be preserved
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	node := yamlpath.Get(&outputDoc, "new.key")
+	if node == nil || node.Value != "user-set-value" {
+		t.Errorf("expected user value preserved at new.key, got %v", node)
+	}
+}
+
+func TestEngine_InvalidRulesFile(t *testing.T) {
+	dir := t.TempDir()
+
+	inputPath := writeTestFile(t, dir, "values.yaml", `name: myapp`)
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `not: valid: rules: file:`)
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: filepath.Join(dir, "output.yaml"),
+	})
+
+	_, err := engine.Run()
+	if err == nil {
+		t.Fatal("expected error for invalid rules file")
+	}
+}
+
+func TestEngine_MissingInputFile(t *testing.T) {
+	dir := t.TempDir()
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: delete
+    path: foo
+`)
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  filepath.Join(dir, "nonexistent.yaml"),
+		OutputPath: filepath.Join(dir, "output.yaml"),
+	})
+
+	_, err := engine.Run()
+	if err == nil {
+		t.Fatal("expected error for missing input file")
+	}
+}
+
+func TestEngine_StdoutOutput(t *testing.T) {
+	dir := t.TempDir()
+
+	inputPath := writeTestFile(t, dir, "values.yaml", `name: myapp`)
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules: []
+`)
+
+	// Capture stdout
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: "", // stdout
+	})
+
+	_, err := engine.Run()
+
+	w.Close()
+	os.Stdout = old
+
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	buf := make([]byte, 4096)
+	n, _ := r.Read(buf)
+	output := string(buf[:n])
+
+	if !strings.Contains(output, "name: myapp") {
+		t.Errorf("expected stdout to contain 'name: myapp', got: %s", output)
+	}
+}

@@ -1,0 +1,277 @@
+package transform
+
+import (
+	"bytes"
+	"fmt"
+	"strconv"
+	"strings"
+	"text/template"
+
+	yamlpath "github.com/jessebot/values-transform/pkg/yaml"
+	"gopkg.in/yaml.v3"
+)
+
+// applyMove moves a value from one path to another.
+// If the target already exists in originalUserValues, it skips with a warning.
+func applyMove(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+	fromPath := r.FromPath()
+	toPath := r.To
+
+	// Check if target already exists in the user's original values
+	if yamlpath.Exists(originalUserValues, toPath) {
+		return ApplyResult{
+			Skipped: true,
+			Detail:  fmt.Sprintf("target %q already exists in user values, skipping", toPath),
+		}
+	}
+
+	// Get the source value
+	srcNode := yamlpath.Get(root, fromPath)
+	if srcNode == nil {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("source path %q not found", fromPath),
+		}
+	}
+
+	// Clone the node to preserve comments, then set at new location
+	cloned := yamlpath.Clone(srcNode)
+	if _, err := yamlpath.Set(root, toPath, cloned); err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("setting %q: %w", toPath, err),
+		}
+	}
+
+	// Remove from old location
+	yamlpath.Delete(root, fromPath)
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("%s -> %s", fromPath, toPath),
+	}
+}
+
+// applyDelete removes a key from the tree.
+func applyDelete(root *yaml.Node, r *Rule) ApplyResult {
+	path := r.Path
+
+	removed := yamlpath.Delete(root, path)
+	if removed == nil {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("path %q not found, nothing to delete", path),
+		}
+	}
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("deleted %s", path),
+	}
+}
+
+// applyRetype changes the type of a scalar value.
+func applyRetype(root *yaml.Node, r *Rule) ApplyResult {
+	path := r.Path
+
+	node := yamlpath.Get(root, path)
+	if node == nil {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("path %q not found", path),
+		}
+	}
+
+	if node.Kind != yaml.ScalarNode {
+		return ApplyResult{
+			Err: fmt.Errorf("path %q is not a scalar value (kind=%d), cannot retype", path, node.Kind),
+		}
+	}
+
+	oldValue := node.Value
+	targetType := TargetType(r.ToType)
+
+	switch targetType {
+	case TargetInt:
+		_, err := strconv.ParseInt(oldValue, 10, 64)
+		if err != nil {
+			return ApplyResult{
+				Err: fmt.Errorf("cannot convert %q to int: %w", oldValue, err),
+			}
+		}
+		node.Tag = "!!int"
+		node.Style = 0 // remove any quoting
+
+	case TargetFloat:
+		_, err := strconv.ParseFloat(oldValue, 64)
+		if err != nil {
+			return ApplyResult{
+				Err: fmt.Errorf("cannot convert %q to float: %w", oldValue, err),
+			}
+		}
+		node.Tag = "!!float"
+		node.Style = 0
+
+	case TargetBool:
+		lower := strings.ToLower(oldValue)
+		switch lower {
+		case "true", "yes", "on", "1":
+			node.Value = "true"
+		case "false", "no", "off", "0":
+			node.Value = "false"
+		default:
+			return ApplyResult{
+				Err: fmt.Errorf("cannot convert %q to bool", oldValue),
+			}
+		}
+		node.Tag = "!!bool"
+		node.Style = 0
+
+	case TargetString:
+		node.Tag = "!!str"
+		// Keep the value as-is, just ensure it's typed as string
+
+	default:
+		return ApplyResult{
+			Err: fmt.Errorf("unknown target type %q", targetType),
+		}
+	}
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("%s: %q retyped to %s", path, oldValue, targetType),
+	}
+}
+
+// applyMapValues maps discrete old values to new values.
+func applyMapValues(root *yaml.Node, r *Rule) ApplyResult {
+	path := r.Path
+	if path == "" {
+		path = r.FromPath()
+	}
+
+	node := yamlpath.Get(root, path)
+	if node == nil {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("path %q not found", path),
+		}
+	}
+
+	if node.Kind != yaml.ScalarNode {
+		return ApplyResult{
+			Err: fmt.Errorf("path %q is not a scalar value, cannot map", path),
+		}
+	}
+
+	newVal, ok := r.Mapping[node.Value]
+	if !ok {
+		return ApplyResult{
+			Skipped: true,
+			Detail:  fmt.Sprintf("value %q at %s not in mapping, leaving unchanged", node.Value, path),
+		}
+	}
+
+	oldVal := node.Value
+	node.Value = newVal
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("%s: %q -> %q", path, oldVal, newVal),
+	}
+}
+
+// applyTemplate computes a new value using a Go template.
+func applyTemplate(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+	toPath := r.To
+
+	// Check if target already exists in user's original values
+	if yamlpath.Exists(originalUserValues, toPath) {
+		return ApplyResult{
+			Skipped: true,
+			Detail:  fmt.Sprintf("target %q already exists in user values, skipping", toPath),
+		}
+	}
+
+	// Check that at least one source path exists
+	fromPaths := r.FromPaths()
+	anyFound := false
+	for _, p := range fromPaths {
+		if yamlpath.Exists(root, p) {
+			anyFound = true
+			break
+		}
+	}
+	if !anyFound {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("none of the source paths %v found", fromPaths),
+		}
+	}
+
+	// Build a flat map of all values for the template
+	flatValues := yamlpath.FlattenToMap(root)
+
+	// Also provide a structured .Values map
+	structuredValues, err := yamlpath.ToMap(root)
+	if err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("building template context: %w", err),
+		}
+	}
+
+	tmplData := map[string]interface{}{
+		"Values": flatValues,
+		"V":      structuredValues,
+	}
+
+	// Parse and execute the template
+	tmpl, err := template.New("rule").Parse(r.Template)
+	if err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("parsing template: %w", err),
+		}
+	}
+
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, tmplData); err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("executing template: %w", err),
+		}
+	}
+
+	result := buf.String()
+
+	// Set the computed value
+	newNode := &yaml.Node{
+		Kind:  yaml.ScalarNode,
+		Tag:   "!!str",
+		Value: result,
+	}
+	if _, err := yamlpath.Set(root, toPath, newNode); err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("setting %q: %w", toPath, err),
+		}
+	}
+
+	// Optionally remove source paths that are no longer needed
+	// (only if they differ from the target path)
+	for _, p := range fromPaths {
+		if p != toPath {
+			yamlpath.Delete(root, p)
+		}
+	}
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("template -> %s = %q", toPath, result),
+	}
+}
+
+// ApplyResult describes the outcome of applying a single rule.
+type ApplyResult struct {
+	Applied  bool
+	Skipped  bool
+	NotFound bool
+	Err      error
+	Detail   string
+}
