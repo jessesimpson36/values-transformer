@@ -116,6 +116,8 @@ func (e *Engine) applyRules(root, originalUserValues, defaults *yaml.Node, rf *R
 			result = applyTemplate(root, originalUserValues, defaults, &rule)
 		case RuleMergeToList:
 			result = applyMergeToList(root, originalUserValues, defaults, &rule)
+		case RuleNotify:
+			result = applyNotify(originalUserValues, &rule)
 		default:
 			rpt.AddError(ruleType, "", desc, fmt.Sprintf("unknown rule type: %s", rule.Type))
 			continue

@@ -343,6 +343,26 @@ func applyMergeToList(root, originalUserValues, defaults *yaml.Node, r *Rule) Ap
 	}
 }
 
+// applyNotify checks if a path exists in the user's values and, if so,
+// emits a warning with the rule's message. This is used to alert users
+// about new options they need to configure manually.
+// It never modifies the document.
+func applyNotify(originalUserValues *yaml.Node, r *Rule) ApplyResult {
+	path := r.Path
+
+	if !yamlpath.Exists(originalUserValues, path) {
+		return ApplyResult{
+			NotFound: true,
+			Detail:   fmt.Sprintf("path %q not set by user, notification skipped", path),
+		}
+	}
+
+	return ApplyResult{
+		Skipped: true,
+		Detail:  r.Message,
+	}
+}
+
 // ApplyResult describes the outcome of applying a single rule.
 type ApplyResult struct {
 	Applied  bool

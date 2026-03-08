@@ -666,7 +666,155 @@ items:
 	}
 }
 
-// --- Rules parsing tests ---
+// --- Notify tests ---
+
+func TestApplyNotify_PathExists(t *testing.T) {
+	doc := mustParseDoc(t, `
+security:
+  tls:
+    enabled: true
+`)
+	rule := &Rule{
+		Type:    RuleNotify,
+		Path:    "security.tls.enabled",
+		Message: "TLS configuration has changed in v3. Please review the new security.tls options and update your values manually.",
+	}
+
+	result := applyNotify(doc, rule)
+	if !result.Skipped {
+		t.Fatalf("expected skipped (warning), got: %+v", result)
+	}
+	if result.Detail != rule.Message {
+		t.Errorf("expected message %q, got %q", rule.Message, result.Detail)
+	}
+}
+
+func TestApplyNotify_PathNotSet(t *testing.T) {
+	doc := mustParseDoc(t, `
+name: my-release
+`)
+	rule := &Rule{
+		Type:    RuleNotify,
+		Path:    "security.tls.enabled",
+		Message: "TLS configuration has changed in v3.",
+	}
+
+	result := applyNotify(doc, rule)
+	if !result.NotFound {
+		t.Fatalf("expected not found (silent skip), got: %+v", result)
+	}
+}
+
+func TestApplyNotify_DoesNotModifyDoc(t *testing.T) {
+	doc := mustParseDoc(t, `
+security:
+  tls:
+    enabled: true
+name: my-release
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type:    RuleNotify,
+		Path:    "security.tls.enabled",
+		Message: "Please configure TLS manually.",
+	}
+
+	applyNotify(doc, rule)
+
+	// Verify doc is unchanged -- security.tls.enabled should still exist with same value
+	node := yamlpath.Get(doc, "security.tls.enabled")
+	origNode := yamlpath.Get(original, "security.tls.enabled")
+	if node == nil || origNode == nil {
+		t.Fatal("expected security.tls.enabled to exist in both docs")
+	}
+	if node.Value != origNode.Value {
+		t.Errorf("doc was modified: expected %q, got %q", origNode.Value, node.Value)
+	}
+	name := yamlpath.Get(doc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+}
+
+func TestApplyNotify_NestedPath(t *testing.T) {
+	doc := mustParseDoc(t, `
+identity:
+  auth:
+    issuerBackendUrl: http://keycloak:8080
+`)
+	rule := &Rule{
+		Type:    RuleNotify,
+		Path:    "identity.auth.issuerBackendUrl",
+		Message: "issuerBackendUrl has been replaced by identity.issuerBackendUrl in v3. You must update this manually.",
+	}
+
+	result := applyNotify(doc, rule)
+	if !result.Skipped {
+		t.Fatalf("expected skipped (warning), got: %+v", result)
+	}
+	if result.Detail != rule.Message {
+		t.Errorf("expected message %q, got %q", rule.Message, result.Detail)
+	}
+}
+
+// --- Notify parsing tests ---
+
+func TestParseRules_Notify_Valid(t *testing.T) {
+	data := []byte(`
+version: 1
+rules:
+  - type: notify
+    path: security.tls.enabled
+    message: "TLS config changed, please review manually."
+    description: "Alert about TLS changes"
+`)
+	rf, err := ParseRules(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rf.Rules) != 1 {
+		t.Fatalf("expected 1 rule, got %d", len(rf.Rules))
+	}
+	if rf.Rules[0].Type != RuleNotify {
+		t.Errorf("expected notify, got %s", rf.Rules[0].Type)
+	}
+	if rf.Rules[0].Message != "TLS config changed, please review manually." {
+		t.Errorf("unexpected message: %q", rf.Rules[0].Message)
+	}
+}
+
+func TestParseRules_Notify_MissingFields(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+	}{
+		{
+			name: "notify missing path",
+			data: `version: 1
+rules:
+  - type: notify
+    message: "some message"`,
+		},
+		{
+			name: "notify missing message",
+			data: `version: 1
+rules:
+  - type: notify
+    path: some.path`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseRules([]byte(tc.data))
+			if err == nil {
+				t.Error("expected validation error")
+			}
+		})
+	}
+}
+
+// --- MergeToList parsing tests ---
 
 func TestParseRules_MergeToList_Valid(t *testing.T) {
 	data := []byte(`
@@ -747,13 +895,16 @@ rules:
       - port
     to: address
     template: "{{ index .Values \"host\" }}:{{ index .Values \"port\" }}"
+  - type: notify
+    path: deprecated.feature
+    message: "deprecated.feature has been removed. Please configure newFeature manually."
 `)
 	rf, err := ParseRules(data)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(rf.Rules) != 5 {
-		t.Errorf("expected 5 rules, got %d", len(rf.Rules))
+	if len(rf.Rules) != 6 {
+		t.Errorf("expected 6 rules, got %d", len(rf.Rules))
 	}
 }
 

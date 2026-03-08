@@ -14,6 +14,7 @@ const (
 	RuleMapValues   RuleType = "map-values"
 	RuleTemplate    RuleType = "template"
 	RuleMergeToList RuleType = "merge-to-list"
+	RuleNotify      RuleType = "notify"
 )
 
 // Rule represents a single transformation rule.
@@ -46,6 +47,10 @@ type Rule struct {
 	// --- template ---
 	// Template is a Go template string for computing new values.
 	Template string `yaml:"template,omitempty"`
+
+	// --- notify ---
+	// Message is the text to display to the user when a notify rule triggers.
+	Message string `yaml:"message,omitempty"`
 }
 
 // FromPaths returns the source path(s) for the rule.

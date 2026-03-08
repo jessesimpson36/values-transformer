@@ -691,3 +691,133 @@ rules:
 		t.Errorf("expected 1 skip in report, got %d", rpt.CountByKind("skip"))
 	}
 }
+
+func TestEngine_NotifyTriggered(t *testing.T) {
+	dir := t.TempDir()
+
+	// User has security.tls.enabled set
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+security:
+  tls:
+    enabled: true
+    certSecret: my-cert
+`)
+
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: notify
+    path: security.tls.enabled
+    message: "TLS configuration has changed significantly in v3. Please review the new security.tls options in the v3 docs and update your values manually."
+    description: "Alert about TLS changes"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	// Should have 1 warning (the notify)
+	if !rpt.HasWarnings() {
+		t.Error("expected warning from notify rule")
+	}
+	if rpt.CountByKind("warning") != 1 {
+		t.Errorf("expected 1 warning, got %d", rpt.CountByKind("warning"))
+	}
+
+	// Verify the warning contains the message
+	for _, e := range rpt.Entries {
+		if e.Kind == "warning" {
+			if e.RuleType != "notify" {
+				t.Errorf("expected rule type 'notify', got %q", e.RuleType)
+			}
+			if e.Detail != "TLS configuration has changed significantly in v3. Please review the new security.tls options in the v3 docs and update your values manually." {
+				t.Errorf("unexpected detail: %q", e.Detail)
+			}
+		}
+	}
+
+	// Output should be unchanged -- notify doesn't modify anything
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// All original values should be preserved
+	name := yamlpath.Get(&outputDoc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+	tlsEnabled := yamlpath.Get(&outputDoc, "security.tls.enabled")
+	if tlsEnabled == nil || tlsEnabled.Value != "true" {
+		t.Errorf("expected security.tls.enabled='true', got %v", tlsEnabled)
+	}
+	certSecret := yamlpath.Get(&outputDoc, "security.tls.certSecret")
+	if certSecret == nil || certSecret.Value != "my-cert" {
+		t.Errorf("expected security.tls.certSecret='my-cert', got %v", certSecret)
+	}
+}
+
+func TestEngine_NotifyNotTriggered(t *testing.T) {
+	dir := t.TempDir()
+
+	// User does NOT have security.tls.enabled set
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+server:
+  host: myhost.example.com
+`)
+
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: notify
+    path: security.tls.enabled
+    message: "TLS configuration has changed."
+    description: "Alert about TLS changes"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	// Should have NO warnings (path not set by user)
+	if rpt.HasWarnings() {
+		t.Error("expected no warnings when notify path is not set")
+	}
+
+	// Should have 1 skip
+	if rpt.CountByKind("skip") != 1 {
+		t.Errorf("expected 1 skip, got %d", rpt.CountByKind("skip"))
+	}
+}

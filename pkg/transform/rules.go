@@ -93,6 +93,14 @@ func validateRules(rf *RulesFile) error {
 				return fmt.Errorf("rule %d (merge-to-list): 'to' is required", i+1)
 			}
 
+		case RuleNotify:
+			if r.Path == "" {
+				return fmt.Errorf("rule %d (notify): 'path' is required", i+1)
+			}
+			if r.Message == "" {
+				return fmt.Errorf("rule %d (notify): 'message' is required", i+1)
+			}
+
 		default:
 			return fmt.Errorf("rule %d: unknown rule type %q", i+1, r.Type)
 		}
