@@ -15,6 +15,7 @@ const (
 	RuleTemplate    RuleType = "template"
 	RuleMergeToList RuleType = "merge-to-list"
 	RuleNotify      RuleType = "notify"
+	RuleSetDefault  RuleType = "set-default"
 )
 
 // Rule represents a single transformation rule.
@@ -51,6 +52,11 @@ type Rule struct {
 	// --- notify ---
 	// Message is the text to display to the user when a notify rule triggers.
 	Message string `yaml:"message,omitempty"`
+
+	// --- set-default ---
+	// Value is the value to set when a set-default rule fires.
+	// Uses yaml.Node to preserve the original YAML type (bool, int, string, etc.).
+	Value yaml.Node `yaml:"value,omitempty"`
 }
 
 // FromPaths returns the source path(s) for the rule.

@@ -757,6 +757,191 @@ identity:
 	}
 }
 
+// --- SetDefault tests ---
+
+func TestApplySetDefault_PathNotSet(t *testing.T) {
+	doc := mustParseDoc(t, `
+name: my-release
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleSetDefault,
+		Path: "elasticsearch.enabled",
+		Value: yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!bool",
+			Value: "true",
+		},
+	}
+
+	result := applySetDefault(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "elasticsearch.enabled")
+	if node == nil {
+		t.Fatal("expected elasticsearch.enabled to be set")
+	}
+	if node.Value != "true" {
+		t.Errorf("expected 'true', got %q", node.Value)
+	}
+	if node.Tag != "!!bool" {
+		t.Errorf("expected tag !!bool, got %s", node.Tag)
+	}
+}
+
+func TestApplySetDefault_PathAlreadySet(t *testing.T) {
+	doc := mustParseDoc(t, `
+elasticsearch:
+  enabled: false
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleSetDefault,
+		Path: "elasticsearch.enabled",
+		Value: yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!bool",
+			Value: "true",
+		},
+	}
+
+	result := applySetDefault(doc, original, rule)
+	if !result.Skipped {
+		t.Fatalf("expected skipped (user already set), got: %+v", result)
+	}
+
+	// User's value should be preserved
+	node := yamlpath.Get(doc, "elasticsearch.enabled")
+	if node == nil || node.Value != "false" {
+		t.Errorf("expected user's 'false' preserved, got %v", node)
+	}
+}
+
+func TestApplySetDefault_BoolValue(t *testing.T) {
+	doc := mustParseDoc(t, `name: my-release`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleSetDefault,
+		Path: "feature.enabled",
+		Value: yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!bool",
+			Value: "true",
+		},
+	}
+
+	result := applySetDefault(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "feature.enabled")
+	if node == nil {
+		t.Fatal("expected node")
+	}
+	if node.Tag != "!!bool" {
+		t.Errorf("expected !!bool tag, got %s", node.Tag)
+	}
+	if node.Value != "true" {
+		t.Errorf("expected 'true', got %q", node.Value)
+	}
+}
+
+func TestApplySetDefault_IntValue(t *testing.T) {
+	doc := mustParseDoc(t, `name: my-release`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleSetDefault,
+		Path: "server.replicas",
+		Value: yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!int",
+			Value: "3",
+		},
+	}
+
+	result := applySetDefault(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "server.replicas")
+	if node == nil {
+		t.Fatal("expected node")
+	}
+	if node.Tag != "!!int" {
+		t.Errorf("expected !!int tag, got %s", node.Tag)
+	}
+	if node.Value != "3" {
+		t.Errorf("expected '3', got %q", node.Value)
+	}
+}
+
+func TestApplySetDefault_StringValue(t *testing.T) {
+	doc := mustParseDoc(t, `name: my-release`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleSetDefault,
+		Path: "log.level",
+		Value: yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!str",
+			Value: "info",
+		},
+	}
+
+	result := applySetDefault(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "log.level")
+	if node == nil {
+		t.Fatal("expected node")
+	}
+	if node.Tag != "!!str" {
+		t.Errorf("expected !!str tag, got %s", node.Tag)
+	}
+	if node.Value != "info" {
+		t.Errorf("expected 'info', got %q", node.Value)
+	}
+}
+
+func TestApplySetDefault_NestedPath(t *testing.T) {
+	doc := mustParseDoc(t, `
+server:
+  host: myhost.example.com
+`)
+	original := yamlpath.Clone(doc)
+	rule := &Rule{
+		Type: RuleSetDefault,
+		Path: "server.metrics.enabled",
+		Value: yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!bool",
+			Value: "true",
+		},
+	}
+
+	result := applySetDefault(doc, original, rule)
+	if !result.Applied {
+		t.Fatalf("expected applied, got: %+v", result)
+	}
+
+	node := yamlpath.Get(doc, "server.metrics.enabled")
+	if node == nil || node.Value != "true" {
+		t.Errorf("expected server.metrics.enabled='true', got %v", node)
+	}
+
+	// Existing values should be untouched
+	host := yamlpath.Get(doc, "server.host")
+	if host == nil || host.Value != "myhost.example.com" {
+		t.Errorf("expected server.host preserved, got %v", host)
+	}
+}
+
 // --- Notify parsing tests ---
 
 func TestParseRules_Notify_Valid(t *testing.T) {
@@ -800,6 +985,103 @@ rules:
 			data: `version: 1
 rules:
   - type: notify
+    path: some.path`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseRules([]byte(tc.data))
+			if err == nil {
+				t.Error("expected validation error")
+			}
+		})
+	}
+}
+
+// --- SetDefault parsing tests ---
+
+func TestParseRules_SetDefault_Valid(t *testing.T) {
+	data := []byte(`
+version: 1
+rules:
+  - type: set-default
+    path: elasticsearch.enabled
+    value: true
+    description: "Ensure elasticsearch stays enabled"
+`)
+	rf, err := ParseRules(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rf.Rules) != 1 {
+		t.Fatalf("expected 1 rule, got %d", len(rf.Rules))
+	}
+	if rf.Rules[0].Type != RuleSetDefault {
+		t.Errorf("expected set-default, got %s", rf.Rules[0].Type)
+	}
+	if rf.Rules[0].Value.Value != "true" {
+		t.Errorf("expected value 'true', got %q", rf.Rules[0].Value.Value)
+	}
+	if rf.Rules[0].Value.Tag != "!!bool" {
+		t.Errorf("expected !!bool tag, got %s", rf.Rules[0].Value.Tag)
+	}
+}
+
+func TestParseRules_SetDefault_IntValue(t *testing.T) {
+	data := []byte(`
+version: 1
+rules:
+  - type: set-default
+    path: server.replicas
+    value: 3
+`)
+	rf, err := ParseRules(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rf.Rules[0].Value.Value != "3" {
+		t.Errorf("expected value '3', got %q", rf.Rules[0].Value.Value)
+	}
+	if rf.Rules[0].Value.Tag != "!!int" {
+		t.Errorf("expected !!int tag, got %s", rf.Rules[0].Value.Tag)
+	}
+}
+
+func TestParseRules_SetDefault_StringValue(t *testing.T) {
+	data := []byte(`
+version: 1
+rules:
+  - type: set-default
+    path: log.level
+    value: "info"
+`)
+	rf, err := ParseRules(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rf.Rules[0].Value.Value != "info" {
+		t.Errorf("expected value 'info', got %q", rf.Rules[0].Value.Value)
+	}
+}
+
+func TestParseRules_SetDefault_MissingFields(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+	}{
+		{
+			name: "set-default missing path",
+			data: `version: 1
+rules:
+  - type: set-default
+    value: true`,
+		},
+		{
+			name: "set-default missing value",
+			data: `version: 1
+rules:
+  - type: set-default
     path: some.path`,
 		},
 	}
@@ -898,13 +1180,16 @@ rules:
   - type: notify
     path: deprecated.feature
     message: "deprecated.feature has been removed. Please configure newFeature manually."
+  - type: set-default
+    path: elasticsearch.enabled
+    value: true
 `)
 	rf, err := ParseRules(data)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(rf.Rules) != 6 {
-		t.Errorf("expected 6 rules, got %d", len(rf.Rules))
+	if len(rf.Rules) != 7 {
+		t.Errorf("expected 7 rules, got %d", len(rf.Rules))
 	}
 }
 

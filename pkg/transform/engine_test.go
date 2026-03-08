@@ -821,3 +821,138 @@ rules:
 		t.Errorf("expected 1 skip, got %d", rpt.CountByKind("skip"))
 	}
 }
+
+func TestEngine_SetDefault_Applied(t *testing.T) {
+	dir := t.TempDir()
+
+	// User doesn't have elasticsearch.enabled set
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+server:
+  host: myhost.example.com
+`)
+
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: set-default
+    path: elasticsearch.enabled
+    value: true
+    description: "elasticsearch was enabled by default in v8.7, disabled in v8.8"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	// Should have 1 change
+	if rpt.CountByKind("change") != 1 {
+		t.Errorf("expected 1 change, got %d", rpt.CountByKind("change"))
+	}
+
+	// Read and verify output
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// elasticsearch.enabled should be set to true
+	node := yamlpath.Get(&outputDoc, "elasticsearch.enabled")
+	if node == nil {
+		t.Fatal("expected elasticsearch.enabled to exist")
+	}
+	if node.Value != "true" {
+		t.Errorf("expected 'true', got %q", node.Value)
+	}
+	if node.Tag != "!!bool" {
+		t.Errorf("expected !!bool tag, got %s", node.Tag)
+	}
+
+	// Original values should be preserved
+	name := yamlpath.Get(&outputDoc, "name")
+	if name == nil || name.Value != "my-release" {
+		t.Errorf("expected name='my-release', got %v", name)
+	}
+	host := yamlpath.Get(&outputDoc, "server.host")
+	if host == nil || host.Value != "myhost.example.com" {
+		t.Errorf("expected server.host='myhost.example.com', got %v", host)
+	}
+}
+
+func TestEngine_SetDefault_UserAlreadySet(t *testing.T) {
+	dir := t.TempDir()
+
+	// User explicitly set elasticsearch.enabled to false
+	inputPath := writeTestFile(t, dir, "values.yaml", `
+name: my-release
+elasticsearch:
+  enabled: false
+`)
+
+	rulesPath := writeTestFile(t, dir, "rules.yaml", `
+version: 1
+rules:
+  - type: set-default
+    path: elasticsearch.enabled
+    value: true
+    description: "elasticsearch was enabled by default in v8.7, disabled in v8.8"
+`)
+
+	outputPath := filepath.Join(dir, "output.yaml")
+
+	engine := NewEngine(EngineOptions{
+		RulesPath:  rulesPath,
+		InputPath:  inputPath,
+		OutputPath: outputPath,
+	})
+
+	rpt, err := engine.Run()
+	if err != nil {
+		t.Fatalf("engine run failed: %v", err)
+	}
+
+	if rpt.HasErrors() {
+		t.Errorf("unexpected errors: %s", rpt.Summary())
+	}
+
+	// Should have 0 changes and 1 warning (skipped because user already set it)
+	if rpt.CountByKind("change") != 0 {
+		t.Errorf("expected 0 changes, got %d", rpt.CountByKind("change"))
+	}
+	if !rpt.HasWarnings() {
+		t.Error("expected warning about user already having the path set")
+	}
+
+	// Read and verify output
+	outputData, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	var outputDoc yaml.Node
+	if err := yaml.Unmarshal(outputData, &outputDoc); err != nil {
+		t.Fatalf("parsing output: %v", err)
+	}
+
+	// User's explicit false should be preserved, NOT overwritten to true
+	node := yamlpath.Get(&outputDoc, "elasticsearch.enabled")
+	if node == nil || node.Value != "false" {
+		t.Errorf("expected user's 'false' preserved, got %v", node)
+	}
+}

@@ -363,6 +363,35 @@ func applyNotify(originalUserValues *yaml.Node, r *Rule) ApplyResult {
 	}
 }
 
+// applySetDefault sets a path to a specific value if the user hasn't already
+// set it. This is used when a new chart version changes a default (e.g., a
+// component that was enabled by default is now disabled) and you want to
+// ensure existing users keep their effective configuration.
+func applySetDefault(root, originalUserValues *yaml.Node, r *Rule) ApplyResult {
+	path := r.Path
+
+	// If the user already has this path set, leave it alone
+	if yamlpath.Exists(originalUserValues, path) {
+		return ApplyResult{
+			Skipped: true,
+			Detail:  fmt.Sprintf("path %q already set by user, leaving unchanged", path),
+		}
+	}
+
+	// Clone the value node from the rule and set it
+	cloned := yamlpath.Clone(&r.Value)
+	if _, err := yamlpath.Set(root, path, cloned); err != nil {
+		return ApplyResult{
+			Err: fmt.Errorf("setting %q: %w", path, err),
+		}
+	}
+
+	return ApplyResult{
+		Applied: true,
+		Detail:  fmt.Sprintf("%s set to %s", path, r.Value.Value),
+	}
+}
+
 // ApplyResult describes the outcome of applying a single rule.
 type ApplyResult struct {
 	Applied  bool

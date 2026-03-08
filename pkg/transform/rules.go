@@ -101,6 +101,14 @@ func validateRules(rf *RulesFile) error {
 				return fmt.Errorf("rule %d (notify): 'message' is required", i+1)
 			}
 
+		case RuleSetDefault:
+			if r.Path == "" {
+				return fmt.Errorf("rule %d (set-default): 'path' is required", i+1)
+			}
+			if r.Value.Kind == 0 {
+				return fmt.Errorf("rule %d (set-default): 'value' is required", i+1)
+			}
+
 		default:
 			return fmt.Errorf("rule %d: unknown rule type %q", i+1, r.Type)
 		}
